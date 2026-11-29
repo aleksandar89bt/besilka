@@ -1,6 +1,13 @@
 import { useCallback, useMemo, useState } from 'react';
 import { MACEDONIAN_ALPHABET } from '../data/words';
-import { getNextWord } from '../services/wordService';
+import {
+  getDailyWord,
+  getDailyQuota,
+  markDailyWordCompleted,
+  incrementExtraRound,
+  getNextWord,
+  DailyQuotaState,
+} from '../services/wordService';
 import {
   CategoryId,
   GameStatus,
@@ -18,12 +25,18 @@ export interface FeedbackBanner {
   message: string;
 }
 
+export type GameMode = 'daily' | 'free';
+
 export function useHangman() {
+  const [gameMode, setGameMode] = useState<GameMode>('daily');
+  const [dailyQuota, setDailyQuota] = useState<DailyQuotaState>(getDailyQuota);
   const [category, setCategory] = useState<CategoryId>('all');
   const [lengthFilter, setLengthFilter] = useState<WordLengthFilter>('all');
-  const [currentWord, setCurrentWord] = useState<WordEntry>(() =>
-    getNextWord('all', 'all')
-  );
+  
+  const [currentWord, setCurrentWord] = useState<WordEntry>(() => {
+    return getDailyWord();
+  });
+
   const [guessedLetters, setGuessedLetters] = useState<Set<string>>(new Set());
   const [descriptionRevealed, setDescriptionRevealed] = useState(false);
   const [letterHintUsed, setLetterHintUsed] = useState(false);
@@ -52,42 +65,87 @@ export function useHangman() {
     return 'playing';
   }, [mistakesCount, wordLetters, guessedLetters]);
 
+  const switchGameMode = useCallback((mode: GameMode) => {
+    setGameMode(mode);
+    setFeedback(null);
+    setGuessedLetters(new Set());
+    setDescriptionRevealed(false);
+    setLetterHintUsed(false);
+
+    const quota = getDailyQuota();
+    setDailyQuota(quota);
+
+    if (mode === 'daily') {
+      setCurrentWord(getDailyWord());
+    } else {
+      if (quota.extraRoundsPlayed >= 3) {
+        setFeedback({
+          type: 'warning',
+          message: 'Ги искористивте сите 3 дополнителни зборови за денес!',
+        });
+      } else {
+        setCurrentWord(getNextWord(category, lengthFilter));
+      }
+    }
+  }, [category, lengthFilter]);
+
   const startNewRound = useCallback(
     (nextCategory: CategoryId = category, nextLength: WordLengthFilter = lengthFilter) => {
-      const next = getNextWord(nextCategory, nextLength, currentWord.id);
-      setCurrentWord(next);
+      const quota = getDailyQuota();
+      setDailyQuota(quota);
+
+      if (gameMode === 'daily') {
+        const daily = getDailyWord();
+        setCurrentWord(daily);
+      } else {
+        if (quota.extraRoundsPlayed >= 3) {
+          setFeedback({
+            type: 'warning',
+            message: 'Ги искористивте сите 3 дополнителни зборови за денес!',
+          });
+          return;
+        }
+        const next = getNextWord(nextCategory, nextLength, currentWord.id);
+        setCurrentWord(next);
+      }
+
       setGuessedLetters(new Set());
       setDescriptionRevealed(false);
       setLetterHintUsed(false);
       setFeedback(null);
     },
-    [category, lengthFilter, currentWord.id]
+    [gameMode, category, lengthFilter, currentWord.id]
   );
 
   const changeCategory = useCallback(
     (newCategory: CategoryId) => {
       setCategory(newCategory);
-      startNewRound(newCategory, lengthFilter);
+      if (gameMode === 'free') {
+        startNewRound(newCategory, lengthFilter);
+      }
     },
-    [lengthFilter, startNewRound]
+    [gameMode, lengthFilter, startNewRound]
   );
 
   const changeLengthFilter = useCallback(
     (newLength: WordLengthFilter) => {
       setLengthFilter(newLength);
-      startNewRound(category, newLength);
+      if (gameMode === 'free') {
+        startNewRound(category, newLength);
+      }
     },
-    [category, startNewRound]
+    [gameMode, category, startNewRound]
   );
 
   const guessLetter = useCallback(
     (rawInput: string) => {
       if (status !== 'playing') return;
+      if (gameMode === 'daily' && dailyQuota.dailyWordCompleted) return;
+      if (gameMode === 'free' && dailyQuota.extraRoundsPlayed >= 3) return;
 
       const normalized = rawInput.trim().toUpperCase();
       if (!normalized) return;
 
-      // Take the last character if multiple characters were typed/pasted
       const char = normalized[normalized.length - 1];
 
       if (!MACEDONIAN_ALPHABET.has(char)) {
@@ -111,7 +169,6 @@ export function useHangman() {
       nextGuessed.add(char);
       setGuessedLetters(nextGuessed);
 
-      // Update streak immediately on round completion
       const isWin = wordLetters.every((ch) => nextGuessed.has(ch));
       const nextMistakes = [...nextGuessed].filter(
         (l) => !currentWord.word.includes(l)
@@ -119,11 +176,25 @@ export function useHangman() {
 
       if (isWin) {
         setStreak((s) => s + 1);
+        if (gameMode === 'daily' && !dailyQuota.dailyWordCompleted) {
+          const updated = markDailyWordCompleted();
+          setDailyQuota(updated);
+        } else if (gameMode === 'free') {
+          const updated = incrementExtraRound();
+          setDailyQuota(updated);
+        }
       } else if (nextMistakes >= MAX_MISTAKES) {
         setStreak(0);
+        if (gameMode === 'daily' && !dailyQuota.dailyWordCompleted) {
+          const updated = markDailyWordCompleted();
+          setDailyQuota(updated);
+        } else if (gameMode === 'free') {
+          const updated = incrementExtraRound();
+          setDailyQuota(updated);
+        }
       }
     },
-    [status, guessedLetters, wordLetters, currentWord.word]
+    [status, gameMode, dailyQuota, guessedLetters, wordLetters, currentWord.word]
   );
 
   const applyHint = useCallback(
@@ -149,6 +220,8 @@ export function useHangman() {
   );
 
   return {
+    gameMode,
+    dailyQuota,
     category,
     lengthFilter,
     currentWord,
@@ -160,6 +233,7 @@ export function useHangman() {
     feedback,
     descriptionRevealed,
     letterHintUsed,
+    switchGameMode,
     changeCategory,
     changeLengthFilter,
     guessLetter,

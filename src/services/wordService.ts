@@ -2,6 +2,16 @@ import { WORDS_DATABASE } from '../data/words';
 import { CategoryId, WordEntry, WordLengthFilter } from '../types/game';
 
 const USED_WORDS_STORAGE_KEY = 'pgz_used_word_ids_v1';
+const DAILY_QUOTA_STORAGE_KEY = 'pgz_daily_quota_v4';
+const USED_DAILY_WORDS_STORAGE_KEY = 'pgz_used_daily_word_ids_v1';
+
+export interface DailyQuotaState {
+  date: string;
+  dailyWordCompleted: boolean;
+  extraRoundsPlayed: number; // 0 to 3
+  bonusRoundsEarned: number;
+  dailyWordId?: string;
+}
 
 function getUsedWordIds(): Set<string> {
   try {
@@ -20,6 +30,100 @@ function saveUsedWordIds(ids: Set<string>): void {
   } catch {
     // Ignore storage quota errors
   }
+}
+
+function getUsedDailyWordIds(): Set<string> {
+  try {
+    const raw = localStorage.getItem(USED_DAILY_WORDS_STORAGE_KEY);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? new Set(parsed) : new Set();
+  } catch {
+    return new Set();
+  }
+}
+
+function saveUsedDailyWordIds(ids: Set<string>): void {
+  try {
+    localStorage.setItem(USED_DAILY_WORDS_STORAGE_KEY, JSON.stringify([...ids]));
+  } catch {}
+}
+
+export function getDailyWord(): WordEntry {
+  const quota = getDailyQuota();
+  if (quota.dailyWordId) {
+    const found = WORDS_DATABASE.find((w) => w.id === quota.dailyWordId);
+    if (found) return found;
+  }
+
+  const usedDailyIds = getUsedDailyWordIds();
+  let available = WORDS_DATABASE.filter((w) => !usedDailyIds.has(w.id));
+
+  // If all words have been used as daily words, reset the daily used pool
+  if (available.length === 0) {
+    usedDailyIds.clear();
+    saveUsedDailyWordIds(usedDailyIds);
+    available = [...WORDS_DATABASE];
+  }
+
+  const today = quota.date;
+  let hash = 0;
+  for (let i = 0; i < today.length; i++) {
+    hash = (hash << 5) - hash + today.charCodeAt(i);
+    hash |= 0;
+  }
+  const index = Math.abs(hash) % available.length;
+  const chosen = available[index];
+
+  usedDailyIds.add(chosen.id);
+  saveUsedDailyWordIds(usedDailyIds);
+
+  quota.dailyWordId = chosen.id;
+  saveDailyQuota(quota);
+
+  return chosen;
+}
+
+export function getDailyQuota(): DailyQuotaState {
+  const today = new Date().toISOString().slice(0, 10);
+  try {
+    const raw = localStorage.getItem(DAILY_QUOTA_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && parsed.date === today) {
+        return parsed;
+      }
+    }
+  } catch {}
+
+  const fresh: DailyQuotaState = {
+    date: today,
+    dailyWordCompleted: false,
+    extraRoundsPlayed: 0,
+    bonusRoundsEarned: 0,
+  };
+  saveDailyQuota(fresh);
+  return fresh;
+}
+
+export function saveDailyQuota(state: DailyQuotaState): void {
+  try {
+    localStorage.setItem(DAILY_QUOTA_STORAGE_KEY, JSON.stringify(state));
+  } catch {}
+}
+
+export function markDailyWordCompleted(): DailyQuotaState {
+  const quota = getDailyQuota();
+  quota.dailyWordCompleted = true;
+  saveDailyQuota(quota);
+  return quota;
+}
+
+export function incrementExtraRound(): DailyQuotaState {
+  const quota = getDailyQuota();
+  quota.extraRoundsPlayed = Math.min(3, quota.extraRoundsPlayed + 1);
+  saveDailyQuota(quota);
+  return quota;
 }
 
 export function filterWords(

@@ -1,5 +1,5 @@
 import { useRef, useEffect } from 'react';
-import { Flame, RotateCcw, Trophy } from 'lucide-react';
+import { Calendar, Flame, Gamepad2, RotateCcw, Trophy } from 'lucide-react';
 import { CategorySelector } from './components/CategorySelector';
 import { HangmanDrawing } from './components/HangmanDrawing';
 import { HintButton } from './components/HintButton';
@@ -22,6 +22,8 @@ const KEY_MAPPING: Record<string, string> = {
 
 export function App() {
   const {
+    gameMode,
+    dailyQuota,
     category,
     lengthFilter,
     currentWord,
@@ -33,6 +35,7 @@ export function App() {
     feedback,
     descriptionRevealed,
     letterHintUsed,
+    switchGameMode,
     changeCategory,
     changeLengthFilter,
     guessLetter,
@@ -77,7 +80,11 @@ export function App() {
   }, [status, guessLetter]);
 
   const activeCategoryLabel =
-    CATEGORIES.find((c) => c.id === currentWord.category)?.labelMk ?? '';
+    gameMode === 'daily'
+      ? 'Збор на денот'
+      : (CATEGORIES.find((c) => c.id === currentWord.category)?.labelMk ?? '');
+
+  const extraRoundsRemaining = Math.max(0, 3 - dailyQuota.extraRoundsPlayed);
 
   return (
     <div className="min-h-dvh bg-slate-950 text-slate-100 flex flex-col items-center px-3 py-4 pb-16 pb-[calc(3rem+env(safe-area-inset-bottom))] pt-[calc(1rem+env(safe-area-inset-top))]">
@@ -102,13 +109,47 @@ export function App() {
           </div>
         </header>
 
-        {/* Category & Length Filters */}
-        <CategorySelector
-          selectedCategory={category}
-          selectedLength={lengthFilter}
-          onSelectCategory={changeCategory}
-          onSelectLength={changeLengthFilter}
-        />
+        {/* Game Mode Selector: Daily Word vs Extra Words */}
+        <div className="grid grid-cols-2 gap-2 bg-slate-900/90 border border-slate-800 p-1.5 rounded-2xl">
+          <button
+            type="button"
+            onClick={() => switchGameMode('daily')}
+            className={`flex items-center justify-center gap-2 py-2 px-3 rounded-xl text-xs font-bold transition ${
+              gameMode === 'daily'
+                ? 'bg-indigo-600 text-white shadow-md'
+                : 'bg-slate-800/60 text-slate-300 hover:bg-slate-800'
+            }`}
+          >
+            <Calendar className="w-4 h-4 shrink-0" />
+            <span>Збор на денот</span>
+            {dailyQuota.dailyWordCompleted && (
+              <span className="ml-1 w-2 h-2 rounded-full bg-emerald-400 inline-block" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => switchGameMode('free')}
+            className={`flex items-center justify-center gap-2 py-2 px-3 rounded-xl text-xs font-bold transition ${
+              gameMode === 'free'
+                ? 'bg-indigo-600 text-white shadow-md'
+                : 'bg-slate-800/60 text-slate-300 hover:bg-slate-800'
+            }`}
+          >
+            <Gamepad2 className="w-4 h-4 shrink-0" />
+            <span>Дополнителни ({extraRoundsRemaining}/3)</span>
+          </button>
+        </div>
+
+        {/* Category & Length Filters (Only shown in Free/Extra mode) */}
+        {gameMode === 'free' && (
+          <CategorySelector
+            selectedCategory={category}
+            selectedLength={lengthFilter}
+            onSelectCategory={changeCategory}
+            onSelectLength={changeLengthFilter}
+          />
+        )}
 
         {/* Hangman Gallows & Part-by-Part Figure */}
         <section className="flex flex-col items-center justify-center bg-slate-900/60 border border-slate-800/80 rounded-2xl py-3 px-4">
@@ -160,18 +201,42 @@ export function App() {
           </div>
         )}
 
+        {/* Daily Word Already Completed Notice */}
+        {gameMode === 'daily' && dailyQuota.dailyWordCompleted && status === 'playing' && (
+          <div className="text-center text-xs font-medium text-emerald-300 bg-emerald-950/50 border border-emerald-500/30 rounded-xl py-3 px-3 space-y-1">
+            <p className="font-bold">Веќе го одигравте зборот на денот денес!</p>
+            <p className="text-slate-300 text-[11px]">Вратете се утре за нов збор или играјте Дополнителни зборови.</p>
+          </div>
+        )}
+
+        {/* Extra Rounds Quota Reached Notice */}
+        {gameMode === 'free' && dailyQuota.extraRoundsPlayed >= 3 && status === 'playing' && (
+          <div className="text-center text-xs font-medium text-amber-300 bg-amber-950/50 border border-amber-500/30 rounded-xl py-3 px-3 space-y-1">
+            <p className="font-bold">Ги искористивте сите 3 дополнителни зборови за денес!</p>
+            <p className="text-slate-300 text-[11px]">Вратете се утре за нови дополнителни зборови.</p>
+          </div>
+        )}
+
         {/* Virtual On-Screen Macedonian Keyboard */}
         <VirtualKeyboard
           guessedLetters={guessedLetters}
           wrongLetters={wrongLetters}
           currentWord={currentWord.word}
           onGuessLetter={guessLetter}
-          disabled={status !== 'playing'}
+          disabled={
+            status !== 'playing' ||
+            (gameMode === 'daily' && dailyQuota.dailyWordCompleted) ||
+            (gameMode === 'free' && dailyQuota.extraRoundsPlayed >= 3)
+          }
         />
 
         {/* Rewarded Ad Hints */}
         <HintButton
-          disabled={status !== 'playing'}
+          disabled={
+            status !== 'playing' ||
+            (gameMode === 'daily' && dailyQuota.dailyWordCompleted) ||
+            (gameMode === 'free' && dailyQuota.extraRoundsPlayed >= 3)
+          }
           letterHintUsed={letterHintUsed}
           descriptionRevealed={descriptionRevealed}
           onUnlockHint={applyHint}
@@ -201,14 +266,24 @@ export function App() {
 
             <p className="text-xs text-slate-300">{currentWord.description}</p>
 
-            <button
-              type="button"
-              onClick={() => startNewRound()}
-              className="w-full flex items-center justify-center gap-2 py-3 px-4 rounded-xl bg-white text-slate-950 font-bold text-sm hover:bg-slate-200 transition"
-            >
-              <RotateCcw className="w-4 h-4" />
-              <span>Следен збор</span>
-            </button>
+            {gameMode === 'free' && dailyQuota.extraRoundsPlayed < 3 ? (
+              <button
+                type="button"
+                onClick={() => startNewRound()}
+                className="w-full flex items-center justify-center gap-2 py-3 px-4 rounded-xl bg-white text-slate-950 font-bold text-sm hover:bg-slate-200 transition"
+              >
+                <RotateCcw className="w-4 h-4" />
+                <span>Следен збор ({3 - dailyQuota.extraRoundsPlayed} остануваат)</span>
+              </button>
+            ) : gameMode === 'free' ? (
+              <div className="text-xs text-amber-300 font-semibold py-2">
+                Искористени се сите 3 дополнителни зборови за денес.
+              </div>
+            ) : (
+              <div className="text-xs text-emerald-300 font-semibold py-2">
+                Зборот на денот е завршен. Вратете се утре!
+              </div>
+            )}
           </div>
         )}
       </div>
