@@ -1,4 +1,4 @@
-import { WORDS_DATABASE } from '../data/words';
+import { supabase } from '../lib/supabase';
 import { CategoryId, WordEntry, WordLengthFilter } from '../types/game';
 
 const USED_WORDS_STORAGE_KEY = 'pgz_used_word_ids_v1';
@@ -49,21 +49,39 @@ function saveUsedDailyWordIds(ids: Set<string>): void {
   } catch {}
 }
 
-export function getDailyWord(): WordEntry {
+/**
+ * Fetches a daily word. For thousands of words, we fetch all IDs 
+ * to use the same deterministic hashing logic.
+ */
+export async function getDailyWord(): Promise<WordEntry> {
   const quota = getDailyQuota();
+  
   if (quota.dailyWordId) {
-    const found = WORDS_DATABASE.find((w) => w.id === quota.dailyWordId);
-    if (found) return found;
+    const { data } = await supabase
+      .from('words')
+      .select('*')
+      .eq('id', quota.dailyWordId)
+      .single();
+    if (data) return data;
+  }
+
+  // Fetch all IDs to maintain deterministic selection across thousands of words
+  const { data: allWords, error } = await supabase
+    .from('words')
+    .select('id')
+    .order('id', { ascending: true });
+
+  if (error || !allWords || allWords.length === 0) {
+    throw new Error('Could not fetch words from Supabase');
   }
 
   const usedDailyIds = getUsedDailyWordIds();
-  let available = WORDS_DATABASE.filter((w) => !usedDailyIds.has(w.id));
+  let available = allWords.filter((w) => !usedDailyIds.has(w.id));
 
-  // If all words have been used as daily words, reset the daily used pool
   if (available.length === 0) {
     usedDailyIds.clear();
     saveUsedDailyWordIds(usedDailyIds);
-    available = [...WORDS_DATABASE];
+    available = allWords;
   }
 
   const today = quota.date;
@@ -73,15 +91,23 @@ export function getDailyWord(): WordEntry {
     hash |= 0;
   }
   const index = Math.abs(hash) % available.length;
-  const chosen = available[index];
+  const chosenId = available[index].id;
 
-  usedDailyIds.add(chosen.id);
+  const { data: chosenWord } = await supabase
+    .from('words')
+    .select('*')
+    .eq('id', chosenId)
+    .single();
+
+  if (!chosenWord) throw new Error('Selected daily word not found');
+
+  usedDailyIds.add(chosenId);
   saveUsedDailyWordIds(usedDailyIds);
 
-  quota.dailyWordId = chosen.id;
+  quota.dailyWordId = chosenId;
   saveDailyQuota(quota);
 
-  return chosen;
+  return chosenWord;
 }
 
 export function getDailyQuota(): DailyQuotaState {
@@ -126,44 +152,40 @@ export function incrementExtraRound(): DailyQuotaState {
   return quota;
 }
 
-export function filterWords(
-  category: CategoryId,
-  lengthFilter: WordLengthFilter
-): WordEntry[] {
-  return WORDS_DATABASE.filter((entry) => {
-    const matchesCategory = category === 'all' || entry.category === category;
-    const len = entry.word.length;
-    const matchesLength =
-      lengthFilter === 'all'
-        ? true
-        : lengthFilter === '8+'
-        ? len >= 8
-        : len === lengthFilter;
-
-    return matchesCategory && matchesLength;
-  });
-}
-
 /**
- * Selects a random word matching category & length while avoiding
- * previously played words until the matching pool is exhausted.
+ * Selects a random word matching category & length from Supabase.
  */
-export function getNextWord(
+export async function getNextWord(
   category: CategoryId,
   lengthFilter: WordLengthFilter,
   excludeWordId?: string
-): WordEntry {
-  let pool = filterWords(category, lengthFilter);
+): Promise<WordEntry> {
+  let query = supabase.from('words').select('*');
 
-  // Fallback to entire database if an exact combination has 0 words
-  if (pool.length === 0) {
-    pool = [...WORDS_DATABASE];
+  if (category !== 'all') {
+    query = query.eq('category', category);
+  }
+
+  if (lengthFilter !== 'all') {
+    if (lengthFilter === '8+') {
+      query = query.gte('length', 8);
+    } else {
+      query = query.eq('length', lengthFilter);
+    }
+  }
+
+  const { data: pool, error } = await query;
+
+  if (error || !pool || pool.length === 0) {
+    // Fallback: get any random word if pool is empty
+    const { data: fallback } = await supabase.from('words').select('*').limit(1).single();
+    if (!fallback) throw new Error('No words found in database');
+    return fallback;
   }
 
   const usedIds = getUsedWordIds();
   let available = pool.filter((w) => !usedIds.has(w.id) && w.id !== excludeWordId);
 
-  // If all words in this filtered pool have been used, reset history for this pool
   if (available.length === 0) {
     const poolIds = new Set(pool.map((w) => w.id));
     for (const id of poolIds) {

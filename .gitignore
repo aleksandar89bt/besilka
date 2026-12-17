@@ -39,6 +39,10 @@ dist-ssr/
 *.sln
 *.sw?
 
+# Environment variables
+.env
+.env.local
+
 # Capacitor / Android native build outputs
 android/.gradle/
 android/app/build/

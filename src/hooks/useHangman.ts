@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { MACEDONIAN_ALPHABET } from '../data/words';
 import {
   getDailyWord,
@@ -33,9 +33,8 @@ export function useHangman() {
   const [category, setCategory] = useState<CategoryId>('all');
   const [lengthFilter, setLengthFilter] = useState<WordLengthFilter>('all');
   
-  const [currentWord, setCurrentWord] = useState<WordEntry>(() => {
-    return getDailyWord();
-  });
+  const [currentWord, setCurrentWord] = useState<WordEntry | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
 
   const [guessedLetters, setGuessedLetters] = useState<Set<string>>(new Set());
   const [descriptionRevealed, setDescriptionRevealed] = useState(false);
@@ -43,29 +42,46 @@ export function useHangman() {
   const [streak, setStreak] = useState(0);
   const [feedback, setFeedback] = useState<FeedbackBanner | null>(null);
 
+  // Initial load
+  useEffect(() => {
+    async function init() {
+      try {
+        setIsLoading(true);
+        const word = await getDailyWord();
+        setCurrentWord(word);
+      } catch (err) {
+        setFeedback({ type: 'error', message: 'Грешка при вчитување на зборот.' });
+      } finally {
+        setIsLoading(false);
+      }
+    }
+    init();
+  }, []);
+
   const wordLetters = useMemo(
-    () => currentWord.word.split(''),
-    [currentWord.word]
+    () => currentWord?.word.split('') || [],
+    [currentWord?.word]
   );
 
   const wrongLetters = useMemo(
     () =>
       [...guessedLetters].filter(
-        (letter) => !currentWord.word.includes(letter)
+        (letter) => !currentWord?.word.includes(letter)
       ),
-    [guessedLetters, currentWord.word]
+    [guessedLetters, currentWord?.word]
   );
 
   const mistakesCount = wrongLetters.length;
 
   const status: GameStatus = useMemo(() => {
+    if (!currentWord) return 'playing';
     if (mistakesCount >= MAX_MISTAKES) return 'lost';
     const allRevealed = wordLetters.every((ch) => guessedLetters.has(ch));
     if (allRevealed) return 'won';
     return 'playing';
-  }, [mistakesCount, wordLetters, guessedLetters]);
+  }, [mistakesCount, wordLetters, guessedLetters, currentWord]);
 
-  const switchGameMode = useCallback((mode: GameMode) => {
+  const switchGameMode = useCallback(async (mode: GameMode) => {
     setGameMode(mode);
     setFeedback(null);
     setGuessedLetters(new Set());
@@ -75,46 +91,62 @@ export function useHangman() {
     const quota = getDailyQuota();
     setDailyQuota(quota);
 
-    if (mode === 'daily') {
-      setCurrentWord(getDailyWord());
-    } else {
-      if (quota.extraRoundsPlayed >= 3) {
-        setFeedback({
-          type: 'warning',
-          message: 'Ги искористивте сите 3 дополнителни зборови за денес!',
-        });
-      } else {
-        setCurrentWord(getNextWord(category, lengthFilter));
-      }
-    }
-  }, [category, lengthFilter]);
-
-  const startNewRound = useCallback(
-    (nextCategory: CategoryId = category, nextLength: WordLengthFilter = lengthFilter) => {
-      const quota = getDailyQuota();
-      setDailyQuota(quota);
-
-      if (gameMode === 'daily') {
-        const daily = getDailyWord();
-        setCurrentWord(daily);
+    try {
+      setIsLoading(true);
+      if (mode === 'daily') {
+        const word = await getDailyWord();
+        setCurrentWord(word);
       } else {
         if (quota.extraRoundsPlayed >= 3) {
           setFeedback({
             type: 'warning',
             message: 'Ги искористивте сите 3 дополнителни зборови за денес!',
           });
-          return;
+        } else {
+          const word = await getNextWord(category, lengthFilter);
+          setCurrentWord(word);
         }
-        const next = getNextWord(nextCategory, nextLength, currentWord.id);
-        setCurrentWord(next);
       }
+    } catch (err) {
+      setFeedback({ type: 'error', message: 'Грешка при промена на модот.' });
+    } finally {
+      setIsLoading(false);
+    }
+  }, [category, lengthFilter]);
+
+  const startNewRound = useCallback(
+    async (nextCategory: CategoryId = category, nextLength: WordLengthFilter = lengthFilter) => {
+      const quota = getDailyQuota();
+      setDailyQuota(quota);
 
       setGuessedLetters(new Set());
       setDescriptionRevealed(false);
       setLetterHintUsed(false);
       setFeedback(null);
+
+      try {
+        setIsLoading(true);
+        if (gameMode === 'daily') {
+          const daily = await getDailyWord();
+          setCurrentWord(daily);
+        } else {
+          if (quota.extraRoundsPlayed >= 3) {
+            setFeedback({
+              type: 'warning',
+              message: 'Ги искористивте сите 3 дополнителни зборови за денес!',
+            });
+            return;
+          }
+          const next = await getNextWord(nextCategory, nextLength, currentWord?.id);
+          setCurrentWord(next);
+        }
+      } catch (err) {
+        setFeedback({ type: 'error', message: 'Грешка при почнување нова рунда.' });
+      } finally {
+        setIsLoading(false);
+      }
     },
-    [gameMode, category, lengthFilter, currentWord.id]
+    [gameMode, category, lengthFilter, currentWord?.id]
   );
 
   const changeCategory = useCallback(
@@ -139,7 +171,7 @@ export function useHangman() {
 
   const guessLetter = useCallback(
     (rawInput: string) => {
-      if (status !== 'playing') return;
+      if (status !== 'playing' || !currentWord) return;
       if (gameMode === 'daily' && dailyQuota.dailyWordCompleted) return;
       if (gameMode === 'free' && dailyQuota.extraRoundsPlayed >= 3) return;
 
@@ -194,12 +226,12 @@ export function useHangman() {
         }
       }
     },
-    [status, gameMode, dailyQuota, guessedLetters, wordLetters, currentWord.word]
+    [status, gameMode, dailyQuota, guessedLetters, wordLetters, currentWord]
   );
 
   const applyHint = useCallback(
     (hintType: HintType) => {
-      if (status !== 'playing') return;
+      if (status !== 'playing' || !currentWord) return;
 
       if (hintType === 'description') {
         setDescriptionRevealed(true);
@@ -216,7 +248,7 @@ export function useHangman() {
         guessLetter(randomLetter);
       }
     },
-    [status, letterHintUsed, wordLetters, guessedLetters, guessLetter]
+    [status, letterHintUsed, wordLetters, guessedLetters, guessLetter, currentWord]
   );
 
   return {
@@ -225,6 +257,7 @@ export function useHangman() {
     category,
     lengthFilter,
     currentWord,
+    isLoading,
     guessedLetters,
     wrongLetters,
     mistakesCount,

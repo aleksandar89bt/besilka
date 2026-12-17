@@ -2,7 +2,7 @@ import { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
   appId: 'com.pogodigozborot.app',
-  appName: 'Погоди го зборот',
+  appName: 'Бесилка',
   webDir: 'dist',
   server: {
     androidScheme: 'https'

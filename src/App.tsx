@@ -1,5 +1,5 @@
 import { useRef, useEffect } from 'react';
-import { Calendar, Flame, Gamepad2, RotateCcw, Trophy } from 'lucide-react';
+import { Calendar, Flame, Gamepad2, RotateCcw, Trophy, Loader2 } from 'lucide-react';
 import { CategorySelector } from './components/CategorySelector';
 import { HangmanDrawing } from './components/HangmanDrawing';
 import { HintButton } from './components/HintButton';
@@ -27,6 +27,7 @@ export function App() {
     category,
     lengthFilter,
     currentWord,
+    isLoading,
     guessedLetters,
     wrongLetters,
     mistakesCount,
@@ -82,9 +83,20 @@ export function App() {
   const activeCategoryLabel =
     gameMode === 'daily'
       ? 'Збор на денот'
-      : (CATEGORIES.find((c) => c.id === currentWord.category)?.labelMk ?? '');
+      : (CATEGORIES.find((c) => c.id === currentWord?.category)?.labelMk ?? '');
 
   const extraRoundsRemaining = Math.max(0, 3 - dailyQuota.extraRoundsPlayed);
+
+  if (isLoading || !currentWord) {
+    return (
+      <div className="min-h-dvh bg-slate-950 text-slate-100 flex flex-col items-center justify-center p-4">
+        <div className="flex flex-col items-center gap-3">
+          <Loader2 className="w-8 h-8 text-indigo-500 animate-spin" />
+          <p className="text-sm font-medium text-slate-300">Се вчитува зборот од Supabase...</p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-dvh bg-slate-950 text-slate-100 flex flex-col items-center px-3 py-4 pb-16 pb-[calc(3rem+env(safe-area-inset-bottom))] pt-[calc(1rem+env(safe-area-inset-top))]">
@@ -96,7 +108,7 @@ export function App() {
         <header className="flex items-center justify-between px-1">
           <div>
             <h1 className="text-xl font-extrabold tracking-tight text-white">
-              Погоди го зборот
+              Бесилка
             </h1>
             <p className="text-xs text-slate-400">
               {activeCategoryLabel} • {currentWord.word.length} букви
